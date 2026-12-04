@@ -610,3 +610,82 @@ class _MusicAutoMix {
       }
       final expected =
           plan.incomingStart +
+          ((before + after) ~/ 2 + outgoingOffset - plan.start) * plan.rate;
+      return (next - expected).inMicroseconds / 1e6;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Duration?> _waitForProgress(
+    PlaybackDeck deck,
+    Duration initialPosition,
+    int generation,
+  ) async {
+    final clock = autoMixStopwatch()..start();
+    while (_current(generation) && clock.elapsed < const Duration(seconds: 2)) {
+      final position = await deck.getCurrentPosition();
+      if (position != null &&
+          position - initialPosition >= const Duration(milliseconds: 20)) {
+        return position;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+    }
+    return null;
+  }
+
+  Future<void> cancel() async {
+    _generation++;
+    _cancelling++;
+    analyzer.cancel();
+    renderer.cancel();
+    _setStatus(AutoMixStatus.idle);
+    _startTimer?.cancel();
+    _startTimer = null;
+    _fadeTimer?.cancel();
+    _fadeTimer = null;
+    final prepared = _prepared;
+    final outgoing = _outgoing;
+    final effectDry = _effectDry;
+    final effectPrepared = _effectPrepared;
+    final effectTail = _effectTail;
+    final restore = outgoing != null || rate != 1;
+    _prepared = null;
+    _outgoing = null;
+    _effectDry = null;
+    _effectPrepared = null;
+    _effectTail = null;
+    _plan = null;
+    _next = null;
+    _nextPath = null;
+    _nextDuration = null;
+    _preparing = false;
+    _starting = false;
+    _attempt = null;
+    try {
+      await _fadeWrite;
+      if (prepared != null) await handler._disposeDeck(prepared);
+      if (outgoing != null) await handler._disposeDeck(outgoing);
+      if (effectDry != null) await handler._disposeDeck(effectDry);
+      if (effectPrepared != null) await handler._disposeDeck(effectPrepared);
+      await effectTail?.dispose();
+      if (restore && !handler._disposed) {
+        await handler._player.setPlaybackRate(1);
+        await handler._player.setVolume(handler._normalizationVolume);
+      }
+      rate = 1;
+      _mixPins.clear();
+      await handler._cleanupPendingResolvedPaths();
+    } catch (error) {
+      _log.w('AutoMix cleanup: $error');
+    } finally {
+      _cancelling--;
+    }
+  }
+
+  Future<void> dispose() async {
+    await cancel();
+    analyzer.dispose();
+    renderer.dispose();
+  }
+}
