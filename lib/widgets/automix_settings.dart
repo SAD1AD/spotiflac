@@ -69,6 +69,109 @@ class _AutoMixSettingsState extends ConsumerState<AutoMixSettings> {
     );
   }
 
+  String _entryModeLabel(AutoMixEntryMode mode) {
+    return switch (mode.index) {
+      0 => 'Full Intro (0.0s)',
+      1 => 'Smart Cue (Skip Silence)',
+      _ => 'Beat-Match',
+    };
+  }
+
+  String _fadeCurveLabel(AutoMixFadeCurve curve) {
+    return switch (curve.index) {
+      0 => 'Soft S-Curve',
+      1 => 'Equal-Power',
+      _ => 'Linear',
+    };
+  }
+
+  void _showEntryModePicker(
+    BuildContext context,
+    AutoMixEntryMode current,
+  ) {
+    final notifier = ref.read(settingsProvider.notifier);
+    showAppBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      title: 'Track Entry Mode',
+      maxHeightFactor: 0.85,
+      builder: (sheetContext) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final mode in AutoMixEntryMode.values)
+              Semantics(
+                selected: mode == current,
+                child: AppSheetOption(
+                  leading: Icon(switch (mode.index) {
+                    0 => Icons.play_arrow,
+                    1 => Icons.fast_forward,
+                    _ => Icons.graphic_eq,
+                  }),
+                  title: Text(_entryModeLabel(mode)),
+                  selected: mode == current,
+                  trailing: mode == current
+                      ? Icon(
+                          Icons.check,
+                          color: Theme.of(sheetContext).colorScheme.primary,
+                        )
+                      : null,
+                  onTap: () {
+                    notifier.setAutoMixEntryMode(mode);
+                    Navigator.pop(sheetContext);
+                  },
+                ),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showFadeCurvePicker(
+    BuildContext context,
+    AutoMixFadeCurve current,
+  ) {
+    final notifier = ref.read(settingsProvider.notifier);
+    showAppBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      title: 'Fade Curve',
+      maxHeightFactor: 0.85,
+      builder: (sheetContext) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final curve in AutoMixFadeCurve.values)
+              Semantics(
+                selected: curve == current,
+                child: AppSheetOption(
+                  leading: Icon(switch (curve.index) {
+                    0 => Icons.show_chart,
+                    1 => Icons.equalizer,
+                    _ => Icons.trending_flat,
+                  }),
+                  title: Text(_fadeCurveLabel(curve)),
+                  selected: curve == current,
+                  trailing: curve == current
+                      ? Icon(
+                          Icons.check,
+                          color: Theme.of(sheetContext).colorScheme.primary,
+                        )
+                      : null,
+                  onTap: () {
+                    notifier.setAutoMixFadeCurve(curve);
+                    Navigator.pop(sheetContext);
+                  },
+                ),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
@@ -198,6 +301,50 @@ class _AutoMixSettingsState extends ConsumerState<AutoMixSettings> {
             onChanged: notifier.setAutoMixLowPass,
           ),
         ],
+        SettingsSwitchItem(
+          icon: Icons.auto_fix_high,
+          title: 'Deep Mix (Beta): 16-beat & ±14% BPM',
+          value: settings.autoMixDeepMix,
+          enabled: enabled,
+          onChanged: notifier.setAutoMixDeepMix,
+        ),
+        SettingsItem(
+          icon: Icons.login,
+          title: 'Track Entry Mode',
+          subtitle: _entryModeLabel(settings.autoMixEntryMode),
+          onTap: enabled
+              ? () => _showEntryModePicker(context, settings.autoMixEntryMode)
+              : null,
+        ),
+        SettingsItem(
+          icon: Icons.show_chart,
+          title: 'Fade Curve',
+          subtitle: _fadeCurveLabel(settings.autoMixFadeCurve),
+          onTap: enabled
+              ? () => _showFadeCurvePicker(context, settings.autoMixFadeCurve)
+              : null,
+        ),
+        SettingsSwitchItem(
+          icon: Icons.album_outlined,
+          title: 'Album Gapless',
+          value: settings.autoMixAlbumGapless,
+          enabled: enabled,
+          onChanged: notifier.setAutoMixAlbumGapless,
+        ),
+        SettingsSwitchItem(
+          icon: Icons.equalizer,
+          title: 'Bass Swap (HPF)',
+          value: settings.autoMixBassSwap,
+          enabled: enabled,
+          onChanged: notifier.setAutoMixBassSwap,
+        ),
+        SettingsSwitchItem(
+          icon: Icons.surround_sound,
+          title: 'Echo Out on BPM Mismatch',
+          value: settings.autoMixEchoFallback,
+          enabled: enabled,
+          onChanged: notifier.setAutoMixEchoFallback,
+        ),
         Padding(
           padding: const EdgeInsets.all(16),
           child: Text(
