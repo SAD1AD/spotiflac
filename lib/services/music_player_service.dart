@@ -1275,6 +1275,107 @@ class MusicPlayerHandler extends BaseAudioHandler
     unawaited(_persistSession(position: playbackState.value.position));
   }
 
+  Future<int> sortQueueByDjFlow() async {
+    if (_media.length <= 2 || _index < 0 || _index >= _media.length - 1) {
+      return 0;
+    }
+
+    final snapshotLength = _media.length;
+    final snapshotIndex = _index;
+    final prefix = _queueItems.sublist(0, snapshotIndex + 1);
+    final upcomingItems = _queueItems.sublist(snapshotIndex + 1);
+    final upcomingMedia = _media.sublist(snapshotIndex + 1);
+
+    Future<double?> analyzeBpm(PlayableMedia media) async {
+      if (media.isNetwork) return null;
+      final path = await _resolveSource(media);
+      if (path == null || path.isEmpty) return null;
+      final grid = await _autoMix.analyzer.analyze(path);
+      if (grid == null || grid.bpm <= 0) return null;
+      return grid.bpm;
+    }
+
+    double? currentBpm = await analyzeBpm(_media[snapshotIndex]);
+
+    final withBpm = <MapEntry<MediaItem, double>>[];
+    final withoutBpm = <MediaItem>[];
+    final tail = <MediaItem>[];
+    var localAnalyzed = 0;
+
+    for (var i = 0; i < upcomingMedia.length; i++) {
+      final item = upcomingItems[i];
+      final media = upcomingMedia[i];
+      if (localAnalyzed < 24) {
+        if (!media.isNetwork) {
+          localAnalyzed++;
+          final bpm = await analyzeBpm(media);
+          if (bpm != null) {
+            withBpm.add(MapEntry(item, bpm));
+          } else {
+            withoutBpm.add(item);
+          }
+        } else {
+          withoutBpm.add(item);
+        }
+      } else {
+        tail.add(item);
+      }
+    }
+
+    if (withBpm.isEmpty ||
+        _media.length != snapshotLength ||
+        _index != snapshotIndex) {
+      return 0;
+    }
+
+    double tempoDistance(double a, double b) {
+      var best = double.infinity;
+      for (final f in const [0.5, 1.0, 2.0]) {
+        final d = (a / (b * f) - 1.0).abs();
+        if (d < best) best = d;
+      }
+      return best;
+    }
+
+    final remaining = List<MapEntry<MediaItem, double>>.from(withBpm);
+    final sorted = <MediaItem>[];
+    double anchorBpm;
+    if (currentBpm != null) {
+      anchorBpm = currentBpm;
+    } else {
+      final first = remaining.removeAt(0);
+      sorted.add(first.key);
+      anchorBpm = first.value;
+    }
+
+    while (remaining.isNotEmpty) {
+      var bestIdx = 0;
+      var bestDist = tempoDistance(anchorBpm, remaining[0].value);
+      for (var i = 1; i < remaining.length; i++) {
+        final dist = tempoDistance(anchorBpm, remaining[i].value);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = i;
+        }
+      }
+      final next = remaining.removeAt(bestIdx);
+      sorted.add(next.key);
+      anchorBpm = next.value;
+    }
+
+    final sortedUpcoming = <MediaItem>[
+      ...sorted,
+      ...withoutBpm,
+      ...tail,
+    ];
+    _applyQueueOrder(<MediaItem>[...prefix, ...sortedUpcoming]);
+    _markSessionQueueChanged();
+    queue.add(List<MediaItem>.unmodifiable(_queueItems));
+    _broadcastState();
+    unawaited(_persistSession(position: playbackState.value.position));
+    return sorted.length;
+  }
+  
   /// Removes one queued occurrence, including when the same song is queued
   /// twice. The current source is protected if playback advances mid-gesture.
   void removeQueuedItem(MediaItem item) {
