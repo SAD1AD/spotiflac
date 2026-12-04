@@ -209,7 +209,7 @@ class AutoMixAnalyzer {
       }
       if (generation != _generation) return null;
       _cache[key] = grid;
-      while (_cache.length > 16) {
+      while (_cache.length > 128) {
         _cache.remove(_cache.keys.first);
       }
       return grid;
