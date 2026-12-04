@@ -695,6 +695,41 @@ class SettingsNotifier extends Notifier<AppSettings> {
     _saveSettings();
   }
 
+void setAutoMixDeepMix(bool enabled) {
+state = state.copyWith(autoMixDeepMix: enabled);
+_saveSettings();
+}
+
+void setAutoMixFadeIn(int seconds) {
+state = state.copyWith(autoMixFadeIn: autoMixDurationFromJson(seconds));
+_saveSettings();
+}
+
+void setAutoMixEntryMode(AutoMixEntryMode mode) {
+state = state.copyWith(autoMixEntryMode: mode);
+_saveSettings();
+}
+
+void setAutoMixFadeCurve(AutoMixFadeCurve curve) {
+state = state.copyWith(autoMixFadeCurve: curve);
+_saveSettings();
+}
+
+void setAutoMixAlbumGapless(bool enabled) {
+state = state.copyWith(autoMixAlbumGapless: enabled);
+_saveSettings();
+}
+
+void setAutoMixBassSwap(bool enabled) {
+state = state.copyWith(autoMixBassSwap: enabled);
+_saveSettings();
+}
+
+void setAutoMixEchoFallback(bool enabled) {
+state = state.copyWith(autoMixEchoFallback: enabled);
+_saveSettings();
+}
+
   void setDiscordRichPresenceEnabled(bool enabled) {
     state = state.copyWith(discordRichPresenceEnabled: enabled);
     _saveSettings();
