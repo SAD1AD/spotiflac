@@ -119,6 +119,17 @@ class _MusicAutoMix {
       final current = handler._media[index];
       final next = handler._media[nextIndex];
       if (current.isNetwork || next.isNetwork) return;
+
+      // Album Gapless: не смешиваем треки одного альбома подряд
+      final currentAlbum = handler._toMediaItem(current).album;
+      final nextAlbum = handler._toMediaItem(next).album;
+      if (options.albumGapless &&
+          currentAlbum != null &&
+          currentAlbum.isNotEmpty &&
+          currentAlbum == nextAlbum) {
+        return;
+      }
+
       final currentPath = await handler._resolveSource(current);
       if (currentPath == null || !_current(generation)) return;
       pins.add(currentPath);
@@ -163,13 +174,35 @@ class _MusicAutoMix {
         cacheKey: next.isContentUri ? next.source : null,
       );
       if (!_current(generation)) return;
-      if (options.hasEffects || plan.assisted) {
+
+      final useEchoFallback =
+          !plan.beatMatched &&
+          options.echoOutOnMismatch &&
+          options.effect == AutoMixEffect.auto;
+      final renderOptions = useEchoFallback
+          ? AutoMixOptions(
+              durationSeconds: options.durationSeconds,
+              fadeInSeconds: options.fadeInSeconds,
+              effect: AutoMixEffect.custom,
+              entryMode: options.entryMode,
+              fadeCurve: options.fadeCurve,
+              albumGapless: options.albumGapless,
+              bassSwap: options.bassSwap,
+              echoOutOnMismatch: options.echoOutOnMismatch,
+              echo: true,
+              lowPass: true,
+            )
+          : options;
+      final useBassHandoff =
+          options.bassSwap || plan.beatMatched || plan.assisted;
+
+      if (renderOptions.hasEffects || useBassHandoff) {
         effectTail = await renderer.render(
           currentPath,
           start: plan.start,
           duration: plan.duration,
-          options: options,
-          bassHandoff: plan.assisted,
+          options: renderOptions,
+          bassHandoff: useBassHandoff,
         );
         if (!_current(generation)) return;
         if (effectTail != null) {
@@ -206,8 +239,7 @@ class _MusicAutoMix {
       _plan = plan;
       _log.d(
         'AutoMix prepared (${plan.beatMatched ? 'beat matched' : 'crossfade'}, '
-        'rate=${plan.rate.toStringAsFixed(3)}, '
-        'fallback=${plan.fallbackReason?.name ?? 'none'}, '
+        'rate=${plan.rate.toStringAsFixed(3)}, ' 'fallback=${plan.fallbackReason?.name ?? 'none'}, '
         'assisted=${plan.assisted}, '
         'outro=${_beatSummary(outro)}, intro=${_beatSummary(intro)})',
       );
@@ -257,6 +289,8 @@ class _MusicAutoMix {
       }
       final incomingPosition = await incoming.getCurrentPosition();
       if (!_current(generation)) return;
+      // Принудительно сбрасываем громкость прямо перед запуском воспроизведения
+      await incoming.setVolume(0);
       await incoming.resume();
       var audiblePosition = await _waitForProgress(
         incoming,
@@ -303,10 +337,6 @@ class _MusicAutoMix {
           if (!_current(generation)) return;
           await effectDeck.resume();
           if (!_current(generation)) return;
-          // The render opens with the same dry audio as the live deck. Hand
-          // over only once it is audibly playing and aligned: fading the live
-          // deck out on resume left a gap while the effect decoder started,
-          // and its late start then doubled the music.
           if (await _waitForProgress(effectDeck, effectStart, generation) ==
               null) {
             throw StateError('Effect deck did not start');
@@ -335,14 +365,15 @@ class _MusicAutoMix {
       final outgoingPosition = await original.getCurrentPosition() ?? position;
       if (!_current(generation)) return;
       final remaining = outgoingEnd - outgoingPosition;
-      // Native resume acknowledges a command before audio necessarily starts.
-      // Keep the old song at full gain until the new decoder advances, then
-      // fit the overlap into the remaining outro instead of fading into silence.
-      final fadeDuration = remaining <= Duration.zero
+      final fadeOutDuration = remaining <= Duration.zero
           ? const Duration(milliseconds: 40)
           : remaining < plan.duration
           ? remaining
           : plan.duration;
+      final fadeInDuration =
+          plan.effectiveFadeInDuration > const Duration(milliseconds: 500)
+          ? plan.effectiveFadeInDuration
+          : const Duration(seconds: 3);
       _outgoing = outgoing;
       _prepared = null;
       _plan = null;
@@ -379,8 +410,7 @@ class _MusicAutoMix {
           : null;
       _log.d(
         'AutoMix started (${plan.beatMatched ? 'beat matched' : 'crossfade'}, '
-        'rate=${plan.rate.toStringAsFixed(3)}, '
-        'assisted=${plan.assisted && outgoing != original}, '
+        'rate=${plan.rate.toStringAsFixed(3)}, ' 'assisted=${plan.assisted && outgoing != original}, '
         'fallback=${plan.fallbackReason?.name ?? 'none'})',
       );
       _fadeTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
@@ -391,7 +421,8 @@ class _MusicAutoMix {
             final levels = autoMixEnvelope(
               clock.elapsed,
               transition,
-              fadeDuration: fadeDuration,
+              fadeDuration: fadeOutDuration,
+              fadeInDuration: fadeInDuration,
             );
             final dry = _effectDry;
             final progress = (clock.elapsedMicroseconds / 240000).clamp(
@@ -415,7 +446,7 @@ class _MusicAutoMix {
             if (generation != _generation) return;
             var targetRate = levels.rate;
             if (phaseLock != null &&
-                clock.elapsed < fadeDuration &&
+                clock.elapsed < fadeOutDuration &&
                 _outgoing != null) {
               targetRate = phaseLock.rateAt(clock.elapsed);
               if (phaseLock.shouldMeasure(clock.elapsed)) {
@@ -448,15 +479,15 @@ class _MusicAutoMix {
               await handler._disposeDeck(dry);
               if (generation != _generation) return;
             }
-            if (clock.elapsed >= fadeDuration && _outgoing != null) {
+            if (clock.elapsed >= fadeOutDuration && _outgoing != null) {
               _outgoing = null;
               await handler._disposeDeck(outgoing);
               final tail = _effectTail;
               _effectTail = null;
               await tail?.dispose();
-              _setStatus(AutoMixStatus.idle);
             }
             if (levels.complete) {
+              _setStatus(AutoMixStatus.idle);
               _fadeTimer?.cancel();
               _fadeTimer = null;
               rate = 1;
@@ -466,7 +497,6 @@ class _MusicAutoMix {
             }
           } catch (error) {
             _log.w('AutoMix transition ended early: $error');
-            // Defer cancellation until this volume write has unwound.
             scheduleMicrotask(() => unawaited(cancel()));
           } finally {
             _writing = false;
@@ -484,12 +514,9 @@ class _MusicAutoMix {
   Future<void> _abandonStart(int generation) async {
     final attempt = _attempt;
     await cancel();
-    // Do not repeatedly prepare the same stalled transition on every tick.
     if (_generation == generation + 1) _attempt = attempt;
   }
 
-  /// Keeps the silent effect deck within [tolerance] of the live song. Two
-  /// players cannot share a clock, so a corrected seek is checked again.
   Future<bool> _alignEffect(
     PlaybackDeck effect,
     PlaybackDeck live,
@@ -514,12 +541,6 @@ class _MusicAutoMix {
     return false;
   }
 
-  /// Puts the silent incoming deck on the outgoing song's beat grid. It was
-  /// cued on its first beat, but the start timer, platform calls and decoder
-  /// startup delay it by an unknown amount, and at 150 BPM 100 ms is already
-  /// a quarter beat. A seek takes time as well, so each retry leads the target
-  /// by the lag the previous seek left behind. Returns null when the deck
-  /// stops advancing or the transition is no longer current.
   Future<({Duration position, bool aligned})?> _alignIncoming(
     PlaybackDeck incoming,
     PlaybackDeck outgoing,
@@ -541,7 +562,6 @@ class _MusicAutoMix {
       if (after < before || after - before > const Duration(milliseconds: 80)) {
         return (position: incomingPosition, aligned: false);
       }
-      // The incoming reading falls between the two outgoing readings.
       final elapsed = (before + after) ~/ 2 - plan.start;
       final target = plan.incomingStart + elapsed * plan.rate;
       final error = target - incomingPosition;
@@ -555,7 +575,6 @@ class _MusicAutoMix {
         );
         return (position: incomingPosition, aligned: false);
       }
-      // The first error is startup delay; later ones are what a seek lost.
       if (attempt > 0) lead += error;
       var destination = target + lead;
       if (destination.isNegative) destination = Duration.zero;
@@ -591,83 +610,3 @@ class _MusicAutoMix {
       }
       final expected =
           plan.incomingStart +
-          ((before + after) ~/ 2 + outgoingOffset - plan.start) * plan.rate;
-      return (next - expected).inMicroseconds / 1e6;
-    } catch (_) {
-      // A missing position report must not interrupt either audible deck.
-      return null;
-    }
-  }
-
-  Future<Duration?> _waitForProgress(
-    PlaybackDeck deck,
-    Duration initialPosition,
-    int generation,
-  ) async {
-    final clock = autoMixStopwatch()..start();
-    while (_current(generation) && clock.elapsed < const Duration(seconds: 2)) {
-      final position = await deck.getCurrentPosition();
-      if (position != null &&
-          position - initialPosition >= const Duration(milliseconds: 20)) {
-        return position;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 40));
-    }
-    return null;
-  }
-
-  Future<void> cancel() async {
-    _generation++;
-    _cancelling++;
-    analyzer.cancel();
-    renderer.cancel();
-    _setStatus(AutoMixStatus.idle);
-    _startTimer?.cancel();
-    _startTimer = null;
-    _fadeTimer?.cancel();
-    _fadeTimer = null;
-    final prepared = _prepared;
-    final outgoing = _outgoing;
-    final effectDry = _effectDry;
-    final effectPrepared = _effectPrepared;
-    final effectTail = _effectTail;
-    final restore = outgoing != null || rate != 1;
-    _prepared = null;
-    _outgoing = null;
-    _effectDry = null;
-    _effectPrepared = null;
-    _effectTail = null;
-    _plan = null;
-    _next = null;
-    _nextPath = null;
-    _nextDuration = null;
-    _preparing = false;
-    _starting = false;
-    _attempt = null;
-    try {
-      await _fadeWrite;
-      if (prepared != null) await handler._disposeDeck(prepared);
-      if (outgoing != null) await handler._disposeDeck(outgoing);
-      if (effectDry != null) await handler._disposeDeck(effectDry);
-      if (effectPrepared != null) await handler._disposeDeck(effectPrepared);
-      await effectTail?.dispose();
-      if (restore && !handler._disposed) {
-        await handler._player.setPlaybackRate(1);
-        await handler._player.setVolume(handler._normalizationVolume);
-      }
-      rate = 1;
-      _mixPins.clear();
-      await handler._cleanupPendingResolvedPaths();
-    } catch (error) {
-      _log.w('AutoMix cleanup: $error');
-    } finally {
-      _cancelling--;
-    }
-  }
-
-  Future<void> dispose() async {
-    await cancel();
-    analyzer.dispose();
-    renderer.dispose();
-  }
-}
