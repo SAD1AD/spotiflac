@@ -29,6 +29,7 @@ class AutoMixOptions {
     this.pitchSemitones = 0,
     this.echo = false,
     this.lowPass = false,
+    this.deepMix = false,
   });
 
   /// Zero chooses a short musical overlap automatically.
@@ -45,6 +46,7 @@ class AutoMixOptions {
   final double pitchSemitones;
   final bool echo;
   final bool lowPass;
+  final bool deepMix;
 
   @override
   bool operator ==(Object other) =>
@@ -62,6 +64,7 @@ class AutoMixOptions {
         pitchSemitones,
         echo,
         lowPass,
+    deepMix,
       ) ==
           (
             other.durationSeconds,
@@ -75,7 +78,9 @@ class AutoMixOptions {
             other.speed,
             other.pitchSemitones,
             other.echo,
+    
             other.lowPass,
+    other.deepMix,
           );
 
   @override
@@ -92,6 +97,7 @@ class AutoMixOptions {
     pitchSemitones,
     echo,
     lowPass,
+    deepMix,
   );
 
   int get safeDurationSeconds => autoMixDurationFromJson(durationSeconds);
@@ -112,9 +118,9 @@ class AutoMixOptions {
 
   double outroWindowOffset(Duration duration, double windowSeconds) {
     final seconds = duration.inMicroseconds / 1e6;
-    final lookback = safeDurationSeconds == 0
+    final lookback =( safeDurationSeconds == 0
         ? windowSeconds
-        : safeDurationSeconds + windowSeconds / 2;
+        : safeDurationSeconds + windowSeconds / 2) + (deepMix ? 6 : 0);
     return (seconds - lookback).clamp(0, double.infinity);
   }
 }
