@@ -69,6 +69,20 @@ class AppSettings {
   final double autoMixPitch;
   final bool autoMixEcho;
   final bool autoMixLowPass;
+@JsonKey(includeFromJson: false, includeToJson: false)
+final bool autoMixDeepMix;
+@JsonKey(includeFromJson: false, includeToJson: false)
+final int autoMixFadeIn;
+@JsonKey(includeFromJson: false, includeToJson: false)
+final AutoMixEntryMode autoMixEntryMode;
+@JsonKey(includeFromJson: false, includeToJson: false)
+final AutoMixFadeCurve autoMixFadeCurve;
+@JsonKey(includeFromJson: false, includeToJson: false)
+final bool autoMixAlbumGapless;
+@JsonKey(includeFromJson: false, includeToJson: false)
+final bool autoMixBassSwap;
+@JsonKey(includeFromJson: false, includeToJson: false)
+final bool autoMixEchoFallback;
   AutoMixOptions get autoMixOptions => AutoMixOptions(
     durationSeconds: autoMixDuration,
     effect: autoMixEffect,
@@ -76,6 +90,13 @@ class AppSettings {
     pitchSemitones: autoMixPitch,
     echo: autoMixEcho,
     lowPass: autoMixLowPass,
+deepMix: autoMixDeepMix,
+fadeInSeconds: autoMixFadeIn,
+entryMode: autoMixEntryMode,
+fadeCurve: autoMixFadeCurve,
+albumGapless: autoMixAlbumGapless,
+bassSwap: autoMixBassSwap,
+echoOutOnMismatch: autoMixEchoFallback,
   );
   final bool discordRichPresenceEnabled;
   final bool usbBitPerfect;
@@ -221,6 +242,13 @@ class AppSettings {
     this.autoMixPitch = 0,
     this.autoMixEcho = false,
     this.autoMixLowPass = false,
+this.autoMixDeepMix = false,
+this.autoMixFadeIn = 0,
+this.autoMixEntryMode = AutoMixEntryMode.smartCue,
+this.autoMixFadeCurve = AutoMixFadeCurve.softSCurve,
+this.autoMixAlbumGapless = true,
+this.autoMixBassSwap = true,
+this.autoMixEchoFallback = true,
     this.discordRichPresenceEnabled = false,
     this.usbBitPerfect = false,
     this.usbDirect = false,
@@ -343,6 +371,13 @@ class AppSettings {
     double? autoMixPitch,
     bool? autoMixEcho,
     bool? autoMixLowPass,
+bool? autoMixDeepMix,
+int? autoMixFadeIn,
+AutoMixEntryMode? autoMixEntryMode,
+AutoMixFadeCurve? autoMixFadeCurve,
+bool? autoMixAlbumGapless,
+bool? autoMixBassSwap,
+bool? autoMixEchoFallback,
     bool? discordRichPresenceEnabled,
     bool? usbBitPerfect,
     bool? usbDirect,
@@ -459,6 +494,13 @@ class AppSettings {
       autoMixPitch: autoMixPitch ?? this.autoMixPitch,
       autoMixEcho: autoMixEcho ?? this.autoMixEcho,
       autoMixLowPass: autoMixLowPass ?? this.autoMixLowPass,
+autoMixDeepMix: autoMixDeepMix ?? this.autoMixDeepMix,
+autoMixFadeIn: autoMixFadeIn ?? this.autoMixFadeIn,
+autoMixEntryMode: autoMixEntryMode ?? this.autoMixEntryMode,
+autoMixFadeCurve: autoMixFadeCurve ?? this.autoMixFadeCurve,
+autoMixAlbumGapless: autoMixAlbumGapless ?? this.autoMixAlbumGapless,
+autoMixBassSwap: autoMixBassSwap ?? this.autoMixBassSwap,
+autoMixEchoFallback: autoMixEchoFallback ?? this.autoMixEchoFallback,
       discordRichPresenceEnabled:
           discordRichPresenceEnabled ?? this.discordRichPresenceEnabled,
       usbBitPerfect: usbBitPerfect ?? this.usbBitPerfect,
@@ -574,7 +616,22 @@ class AppSettings {
     return _$AppSettingsFromJson({
       ...json,
       if (providers is List) 'lyricsProviders': providers.toSet().toList(),
-    });
+  })  .copyWith(
+autoMixDeepMix: json['autoMixDeepMix'] as bool? ?? false,
+autoMixFadeIn: json['autoMixFadeIn'] != null
+? autoMixDurationFromJson(json['autoMixFadeIn'])
+: 0,
+autoMixEntryMode: AutoMixEntryMode.values.firstWhere(
+(e) => e.name == json['autoMixEntryMode'],
+orElse: () => AutoMixEntryMode.smartCue,
+),
+autoMixFadeCurve: AutoMixFadeCurve.values.firstWhere(
+(e) => e.name == json['autoMixFadeCurve'],
+orElse: () => AutoMixFadeCurve.softSCurve,
+),
+autoMixAlbumGapless: json['autoMixAlbumGapless'] as bool? ?? true,
+autoMixBassSwap: json['autoMixBassSwap'] as bool? ?? true,
+autoMixEchoFallback: json['autoMixEchoFallback'] as bool? ?? true,);
   }
-  Map<String, dynamic> toJson() => _$AppSettingsToJson(this);
+  Map<String, dynamic> toJson() => {..._$AppSettingsToJson(this), 'autoMixDeepMix': autoMixDeepMix, 'autoMixFadeIn': autoMixFadeIn, 'autoMixEntryMode': autoMixEntryMode.name, 'autoMixFadeCurve': autoMixFadeCurve.name, 'autoMixAlbumGapless': autoMixAlbumGapless, 'autoMixBassSwap': autoMixBassSwap, 'autoMixEchoFallback': autoMixEchoFallback};
 }
