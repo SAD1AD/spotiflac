@@ -133,7 +133,7 @@ AutoMixBeatGrid analyzeAutoMixPcm(Uint8List pcm) {
       left += onset[i] * onset[i];
       right += delayed * delayed;
     }
-    return dot / math.sqrt(math.max(0.000000001, left * right));
+    return dot / math.sqrt(math.max(0.00000001, left * right));
   }
 
   var bestBpm = 0.0;
@@ -218,6 +218,8 @@ class AutoMixPlan {
     this.fallbackReason,
     this.assisted = false,
     this.beatPeriod = Duration.zero,
+    this.fadeInDuration = Duration.zero,
+    this.fadeCurve = AutoMixFadeCurve.softSCurve,
   });
 
   final Duration start;
@@ -228,6 +230,11 @@ class AutoMixPlan {
   final AutoMixFallbackReason? fallbackReason;
   final bool assisted;
   final Duration beatPeriod;
+  final Duration fadeInDuration;
+  final AutoMixFadeCurve fadeCurve;
+
+  Duration get effectiveFadeInDuration =>
+      fadeInDuration > Duration.zero ? fadeInDuration : duration;
 
   AutoMixPlan withoutBeatMatching() => AutoMixPlan(
     start: start,
@@ -236,6 +243,8 @@ class AutoMixPlan {
     rate: 1,
     beatMatched: false,
     fallbackReason: AutoMixFallbackReason.alignmentUnverified,
+    fadeInDuration: fadeInDuration,
+    fadeCurve: fadeCurve,
   );
 
   static AutoMixPlan? create({
@@ -256,7 +265,9 @@ class AutoMixPlan {
       maximum,
     );
     var start = end - fade;
-    var incomingStart = 0.0;
+    var incomingStart = options.entryMode == AutoMixEntryMode.smartCue && intro != null
+        ? intro.firstSound
+        : 0.0;
     var rate = 1.0;
     var matched = false;
     AutoMixFallbackReason? fallbackReason;
@@ -280,9 +291,6 @@ class AutoMixPlan {
             ..sort((a, b) => (a - 1).abs().compareTo((b - 1).abs()));
       final candidate = candidates.first;
       final firstBeat = incoming.beatAtOrAfter(incoming.firstSound);
-      // The detector measures leading silence, not the length of a musical
-      // intro. A quiet lead-in should not disable an otherwise reliable mix.
-      // Bound the trim so an uncertain/very late onset still uses crossfade.
       if ((candidate - 1).abs() > 0.08) {
         fallbackReason = AutoMixFallbackReason.incompatibleTempo;
       } else if (firstBeat > math.min(12, nextLength * 0.1)) {
@@ -296,10 +304,20 @@ class AutoMixPlan {
         start =
             phase +
             ((end - fade - phase) / outgoing.period).floor() * outgoing.period;
-        incomingStart = firstBeat;
+        switch (options.entryMode) {
+          case AutoMixEntryMode.fullIntro:
+            incomingStart = 0.0;
+          case AutoMixEntryMode.smartCue:
+            incomingStart = incoming.firstSound;
+          case AutoMixEntryMode.beatMatch:
+            incomingStart = firstBeat;
+        }
         matched = true;
       }
     }
+    final fadeInSeconds = options.safeFadeInSeconds == 0
+        ? fade
+        : options.safeFadeInSeconds.toDouble().clamp(3.0, maximum);
     return AutoMixPlan(
       start: Duration(microseconds: (start * 1e6).round()),
       incomingStart: Duration(microseconds: (incomingStart * 1e6).round()),
@@ -307,8 +325,6 @@ class AutoMixPlan {
       rate: rate,
       beatMatched: matched,
       fallbackReason: fallbackReason,
-      // A measured but uncertain pulse can support a tonal handoff without
-      // authorizing a tempo change or claiming that the beats are aligned.
       assisted:
           !matched &&
           options.effect == AutoMixEffect.auto &&
@@ -323,24 +339,55 @@ class AutoMixPlan {
       beatPeriod: matched
           ? Duration(microseconds: (outro!.period * 1e6).round())
           : Duration.zero,
+      fadeInDuration: Duration(microseconds: (fadeInSeconds * 1e6).round()),
+      fadeCurve: options.fadeCurve,
     );
   }
 }
 
-/// Equal-power gain ramps; tempo returns gradually after the outgoing song ends.
+double _shapeAutoMixCurve(double t, AutoMixFadeCurve curve) {
+  final x = t.clamp(0.0, 1.0);
+  switch (curve) {
+    case AutoMixFadeCurve.softSCurve:
+      return x * x * x * (x * (x * 6 - 15) + 10);
+    case AutoMixFadeCurve.linear:
+      return x;
+    case AutoMixFadeCurve.equalPower:
+      return math.sin(x * math.pi / 2);
+  }
+}
+
+/// Fade curves; tempo returns gradually after the outgoing song ends.
 ({double outgoing, double incoming, double rate, bool complete})
-autoMixEnvelope(Duration elapsed, AutoMixPlan plan, {Duration? fadeDuration}) {
-  final duration = fadeDuration ?? plan.duration;
-  final t = (elapsed.inMicroseconds / duration.inMicroseconds).clamp(0.0, 1.0);
-  final recovery = ((elapsed - duration).inMicroseconds / 8000000).clamp(
+autoMixEnvelope(
+  Duration elapsed,
+  AutoMixPlan plan, {
+  Duration? fadeDuration,
+  Duration? fadeInDuration,
+}) {
+  final outDur = fadeDuration ?? plan.duration;
+  final inDur = fadeInDuration ?? plan.effectiveFadeInDuration;
+  final tOut = outDur.inMicroseconds <= 0
+      ? 1.0
+      : (elapsed.inMicroseconds / outDur.inMicroseconds).clamp(0.0, 1.0);
+  final tIn = inDur.inMicroseconds <= 0
+      ? 1.0
+      : (elapsed.inMicroseconds / inDur.inMicroseconds).clamp(0.0, 1.0);
+
+  final outGain = plan.fadeCurve == AutoMixFadeCurve.equalPower
+      ? math.cos(tOut * math.pi / 2)
+      : 1.0 - _shapeAutoMixCurve(tOut, plan.fadeCurve);
+  final inGain = _shapeAutoMixCurve(tIn, plan.fadeCurve);
+
+  final recovery = ((elapsed - outDur).inMicroseconds / 8000000).clamp(
     0.0,
     1.0,
   );
   final smooth = recovery * recovery * (3 - 2 * recovery);
   return (
-    outgoing: math.cos(t * math.pi / 2),
-    incoming: math.sin(t * math.pi / 2),
+    outgoing: outGain,
+    incoming: inGain,
     rate: plan.rate + (1 - plan.rate) * smooth,
-    complete: recovery >= 1 || (t >= 1 && plan.rate == 1),
+    complete: tOut >= 1 && tIn >= 1 && (recovery >= 1 || plan.rate == 1),
   );
 }
