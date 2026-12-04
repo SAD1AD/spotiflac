@@ -101,15 +101,27 @@ class PlayerQueueSheet extends ConsumerWidget {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-          child: SizedBox(
-            width: double.infinity,
-            child: ExpressiveButton(
-              tonal: true,
-              onPressed: () => _shuffleLibrary(context, controller),
-              icon: const Icon(Icons.shuffle, size: 18),
-              child: Text(context.l10n.nowPlayingShuffleLibrary),
+        child: Row(
+              children: [
+                Expanded(
+                  child: ExpressiveButton(
+                    tonal: true,
+                    onPressed: () => _shuffleLibrary(context, controller),
+                    icon: const Icon(Icons.shuffle, size: 18),
+                    child: Text(context.l10n.nowPlayingShuffleLibrary),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ExpressiveButton(
+                    tonal: true,
+                    onPressed: () => _sortDjFlow(context, controller),
+                    icon: const Icon(Icons.auto_graph, size: 18),
+                    child: const Text('DJ Flow'),
+                  ),
+                ),
+              ],
             ),
-          ),
         ),
         if (queue.isEmpty)
           Expanded(
@@ -265,5 +277,22 @@ class PlayerQueueSheet extends ConsumerWidget {
         ),
       );
     }
+  }
+
+  Future<void> _sortDjFlow(
+    BuildContext context,
+    MusicPlayerController controller,
+  ) async {
+    final count = await controller.sortQueueByDjFlow();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          count > 0
+              ? 'DJ Flow: sorted $count tracks by BPM'
+              : 'DJ Flow: not enough local tracks to sort',
+        ),
+      ),
+    );
   }
 }
