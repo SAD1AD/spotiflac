@@ -461,6 +461,8 @@ class MusicPlayerController {
   }
 
   void removeQueuedItem(MediaItem item) => _handler?.removeQueuedItem(item);
+
+  Future<int> sortQueueByDjFlow() => _handler?.sortQueueByDjFlow() ?? Future.value(0);
 }
 
 final musicPlayerControllerProvider = Provider<MusicPlayerController>(
