@@ -19,6 +19,7 @@ class AutoMixBeatGrid {
   final double firstSound;
 
   bool get reliable => confidence >= 0.55 && bpm >= 60 && bpm <= 180;
+  bool reliableFor({double minConfidence = 0.55}) => confidence >= minConfidence && bpm >= 60 && bpm <= 180;
   double get period => 60 / bpm;
   double beatAtOrAfter(double seconds) =>
       phase + ((seconds - phase) / period).ceil() * period;
@@ -272,13 +273,15 @@ class AutoMixPlan {
     var rate = 1.0;
     var matched = false;
     AutoMixFallbackReason? fallbackReason;
+    final minConfidence = options.deepMix ? 0.38 : 0.55;
+    final maxTempoDiff = options.deepMix ? 0.14 : 0.08;
     if (options.effect == AutoMixEffect.crossfade) {
       fallbackReason = AutoMixFallbackReason.crossfadePreset;
     } else if (options.effectiveSpeed != 1) {
       fallbackReason = AutoMixFallbackReason.effectTempo;
     } else if (outro == null || intro == null) {
       fallbackReason = AutoMixFallbackReason.analysisUnavailable;
-    } else if (!outro.reliable || !intro.reliable) {
+    } else if (!outro.reliableFor(minConfidence: minConfidence) || !intro.reliableFor(minConfidence: minConfidence)) {
       fallbackReason = AutoMixFallbackReason.unreliableBeats;
     } else {
       final outgoing = outro;
@@ -292,14 +295,14 @@ class AutoMixPlan {
             ..sort((a, b) => (a - 1).abs().compareTo((b - 1).abs()));
       final candidate = candidates.first;
       final firstBeat = incoming.beatAtOrAfter(incoming.firstSound);
-      if ((candidate - 1).abs() > 0.08) {
+      if ((candidate - 1).abs() > maxTempoDiff) {
         fallbackReason = AutoMixFallbackReason.incompatibleTempo;
-      } else if (firstBeat > math.min(12, nextLength * 0.1)) {
+      } else if( (!options.deepMix || options.entryMode == AutoMixEntryMode.beatMatch) &&firstBeat > math.min(12, nextLength * 0.1)) {
         fallbackReason = AutoMixFallbackReason.longIntro;
       } else {
         rate = candidate;
         if (manualDuration == 0) {
-          fade = (8 * outgoing.period).clamp(3.0, math.min(8.0, maximum));
+          fade = options.deepMix ? (16 * outgoing.period).clamp(4.0, math.min(14.0, maximum)) : (8 * outgoing.period).clamp(3.0, math.min(8.0, maximum));
         }
         final phase = outroOffset + outgoing.phase;
         start =
