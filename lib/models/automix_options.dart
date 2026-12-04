@@ -19,7 +19,7 @@ class AutoMixOptions {
   const AutoMixOptions({
     this.durationSeconds = 0,
     this.fadeInSeconds = 0,
-    this.effect = [invalid URL],
+    this.effect = AutoMixEffect.auto,
     this.entryMode = AutoMixEntryMode.smartCue,
     this.fadeCurve = AutoMixFadeCurve.softSCurve,
     this.albumGapless = true,
