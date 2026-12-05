@@ -10,11 +10,12 @@ class AutoMixStatusBadge extends StatelessWidget {
     valueListenable: autoMixStatus,
     builder: (context, status, _) {
       if (status == AutoMixStatus.idle) return const SizedBox.shrink();
-      return Semantics(
+      return ValueListenableBuilder<String?>(valueListenable: autoMixStatusDetail, builder: (context, detail, _) {
+        return Semantics(
         liveRegion: true,
         child: Padding(
           padding: const EdgeInsets.only(top: 2),
-          child: Text(
+          child:detail != null && detail.isNotEmpty ? Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.graphic_eq, size: 13, color: Theme.of(context).colorScheme.primary), const SizedBox(width: 4), Flexible(child: Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: Theme.of(context).colorScheme.primary)))]) :  Text(
             status == AutoMixStatus.mixing
                 ? context.l10n.autoMixMixing
                 : context.l10n.autoMixCrossfading,
@@ -26,6 +27,7 @@ class AutoMixStatusBadge extends StatelessWidget {
           ),
         ),
       );
+   });
     },
   );
 }
