@@ -41,7 +41,11 @@ class _MusicAutoMix {
   void _setStatus(AutoMixStatus status, [String? detail]) {
     if (identical(musicPlayerRuntime.handler, handler)) {
       autoMixStatus.value = status;
-      autoMixStatusDetail.value = status == AutoMixStatus.idle ? null : detail;
+      if (status == AutoMixStatus.idle) {
+        autoMixStatusDetail.value = null;
+      } else if (detail != null) {
+        autoMixStatusDetail.value = detail;
+      }
     }
   }
 
