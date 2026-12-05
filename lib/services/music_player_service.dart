@@ -1286,18 +1286,18 @@ class MusicPlayerHandler extends BaseAudioHandler
     final upcomingItems = _queueItems.sublist(snapshotIndex + 1);
     final upcomingMedia = _media.sublist(snapshotIndex + 1);
 
-    Future<double?> analyzeBpm(PlayableMedia media) async {
+    Future<({double bpm, double energy})?> analyzeBpm(PlayableMedia media) async {
       if (media.isNetwork) return null;
       final path = await _resolveSource(media);
       if (path == null || path.isEmpty) return null;
       final grid = await _autoMix.analyzer.analyze(path);
       if (grid == null || grid.bpm <= 0) return null;
-      return grid.bpm;
+      return (bpm: grid.bpm, energy: grid.energy);
     }
 
-    double? currentBpm = await analyzeBpm(_media[snapshotIndex]);
+    ({double bpm, double energy})? currentTrack = await analyzeBpm(_media[snapshotIndex]);
 
-    final withBpm = <MapEntry<MediaItem, double>>[];
+    final withBpm = <MapEntry<MediaItem, ({double bpm, double energy})>>[];
     final withoutBpm = <MediaItem>[];
     final tail = <MediaItem>[];
     var localAnalyzed = 0;
@@ -1336,23 +1336,24 @@ class MusicPlayerHandler extends BaseAudioHandler
       }
       return best;
     }
-
-    final remaining = List<MapEntry<MediaItem, double>>.from(withBpm);
+    double trackScore(({double bpm, double energy}) anchor, ({double bpm, double energy}) candidate) { final tempoDiff = tempoDistance(anchor.bpm, candidate.bpm); return tempoDiff + 0.35 * (anchor.energy - candidate.energy).abs(); }
+    
+    final remaining = List<MapEntry<MediaItem, ({double bpm, double energy})>>.from(withBpm);
     final sorted = <MediaItem>[];
-    double anchorBpm;
-    if (currentBpm != null) {
-      anchorBpm = currentBpm;
+    ({double bpm, double energy}) anchor;
+    if (currentTrack != null) {
+      anchor = currentTrack;
     } else {
       final first = remaining.removeAt(0);
       sorted.add(first.key);
-      anchorBpm = first.value;
+      anchor = first.value;
     }
 
     while (remaining.isNotEmpty) {
       var bestIdx = 0;
-      var bestDist = tempoDistance(anchorBpm, remaining[0].value);
+      var bestDist = trackScore(anchor, remaining[0].value);
       for (var i = 1; i < remaining.length; i++) {
-        final dist = tempoDistance(anchorBpm, remaining[i].value);
+        final dist = trackScore(anchor, remaining[i].value);
         if (dist < bestDist) {
           bestDist = dist;
           bestIdx = i;
@@ -1360,7 +1361,7 @@ class MusicPlayerHandler extends BaseAudioHandler
       }
       final next = remaining.removeAt(bestIdx);
       sorted.add(next.key);
-      anchorBpm = next.value;
+      anchor = next.value;
     }
 
     final sortedUpcoming = <MediaItem>[
