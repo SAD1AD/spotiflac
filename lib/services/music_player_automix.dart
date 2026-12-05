@@ -38,9 +38,10 @@ class _MusicAutoMix {
   Future<void> _fadeWrite = Future<void>.value();
   bool _writing = false;
 
-  void _setStatus(AutoMixStatus status) {
+  void _setStatus(AutoMixStatus status, [String? detail]) {
     if (identical(musicPlayerRuntime.handler, handler)) {
       autoMixStatus.value = status;
+      autoMixStatusDetail.value = status == AutoMixStatus.idle ? null : detail;
     }
   }
 
@@ -378,8 +379,22 @@ class _MusicAutoMix {
       _prepared = null;
       _plan = null;
       handler._player = incoming;
+      final options = handler._settings.autoMixOptions;
+      final bpmText = plan.outgoingBpm > 0 && plan.incomingBpm > 0
+          ? ' • ${plan.outgoingBpm.round()}→${plan.incomingBpm.round()} BPM'
+          : '';
+      final hasEcho =
+          (!plan.beatMatched &&
+              options.echoOutOnMismatch &&
+              options.effect == AutoMixEffect.auto) ||
+          options.useEcho;
+      final hasBass = options.bassSwap || plan.beatMatched || plan.assisted;
+      final detail = plan.beatMatched
+          ? '${options.deepMix ? 'Deep Mix' : 'AutoMix'}$bpmText${hasBass ? ' • Bass' : ''}'
+          : 'Crossfade${hasEcho ? ' + Echo' : ''}${hasBass ? ' • Bass' : ''}';
       _setStatus(
         plan.beatMatched ? AutoMixStatus.mixing : AutoMixStatus.crossfading,
+        detail,
       );
       handler._index = _nextIndex;
       handler._playRequestGeneration++;
