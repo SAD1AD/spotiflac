@@ -11,13 +11,15 @@ class AutoMixBeatGrid {
     required this.phase,
     required this.confidence,
     required this.firstSound,
-  });
+  this.energy = 0.5,
+    });
 
   final double bpm;
   final double phase;
   final double confidence;
   final double firstSound;
-
+  final double energy;
+  
   bool get reliable => confidence >= 0.55 && bpm >= 60 && bpm <= 180;
   bool reliableFor({double minConfidence = 0.55}) => confidence >= minConfidence && bpm >= 60 && bpm <= 180;
   double get period => 60 / bpm;
@@ -192,11 +194,14 @@ AutoMixBeatGrid analyzeAutoMixPcm(Uint8List pcm) {
     beats++;
   }
   final coverage = hits / math.max(1, beats);
+final meanEnergy = energy.reduce((a, b) => a + b) / math.max(1, frames);
+  final normalizedEnergy = (math.sqrt(meanEnergy) * 3.0).clamp(0.0, 1.0);
   return AutoMixBeatGrid(
     bpm: bestBpm,
     phase: bestPhase / framesPerSecond,
     confidence: math.min(bestScore, coverage),
     firstSound: firstSound,
+    energy: normalizedEnergy,
   );
 }
 
@@ -222,7 +227,9 @@ class AutoMixPlan {
     this.beatPeriod = Duration.zero,
     this.fadeInDuration = Duration.zero,
     this.fadeCurve = AutoMixFadeCurve.softSCurve,
-  });
+  this.outgoingBpm = 0,
+  this.incomingBpm = 0,
+    });
 
   final Duration start;
   final Duration incomingStart;
@@ -234,7 +241,9 @@ class AutoMixPlan {
   final Duration beatPeriod;
   final Duration fadeInDuration;
   final AutoMixFadeCurve fadeCurve;
-
+  final double outgoingBpm;
+  final double incomingBpm;
+  
   Duration get effectiveFadeInDuration =>
       fadeInDuration > Duration.zero ? fadeInDuration : duration;
 
@@ -247,6 +256,8 @@ class AutoMixPlan {
     fallbackReason: AutoMixFallbackReason.alignmentUnverified,
     fadeInDuration: fadeInDuration,
     fadeCurve: fadeCurve,
+    outgoingBpm: outgoingBpm,
+    incomingBpm: incomingBpm,
   );
 
   static AutoMixPlan? create({
@@ -345,6 +356,8 @@ class AutoMixPlan {
           : Duration.zero,
       fadeInDuration: Duration(microseconds: (fadeInSeconds * 1e6).round()),
       fadeCurve: options.fadeCurve,
+    outgoingBpm: outro?.bpm ?? 0,
+    incomingBpm: intro?.bpm ?? 0,
     );
   }
 }
