@@ -32,7 +32,7 @@ Future<void> showPlayerQueueSheet(
   ),
 );
 
-class PlayerQueueSheet extends ConsumerWidget {
+class PlayerQueueSheet extends ConsumerStatefulWidget {
   const PlayerQueueSheet({
     super.key,
     required this.colorScheme,
@@ -47,12 +47,20 @@ class PlayerQueueSheet extends ConsumerWidget {
   /// inspector, rather than in a sheet: no title, and shuffling the library
   /// keeps the panel open.
   final bool embedded;
-
+  @override
+  ConsumerState<PlayerQueueSheet> createState() => _PlayerQueueSheetState();
+}
+class _PlayerQueueSheetState extends ConsumerState<PlayerQueueSheet> {
+  bool _sortingDj = false;
+  String? _djStatus;
   static const _rowRadius = 16.0;
   static final _liftSpring = SpringCurve(M3EMotion.expressiveSpatialFast);
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final colorScheme = widget.colorScheme;
+    final scrollController = widget.scrollController;
+    final embedded = widget.embedded;
     final queue = ref.watch(playQueueProvider).value ?? const [];
     final current = ref.watch(currentMediaItemProvider).value;
     final controller = ref.read(musicPlayerControllerProvider);
@@ -104,6 +112,7 @@ class PlayerQueueSheet extends ConsumerWidget {
         child: Row(
               children: [
                 Expanded(
+                  flex: 3,
                   child: ExpressiveButton(
                     tonal: true,
                     onPressed: () => _shuffleLibrary(context, controller),
@@ -113,11 +122,12 @@ class PlayerQueueSheet extends ConsumerWidget {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
+                  flex: 2,
                   child: ExpressiveButton(
                     tonal: true,
-                    onPressed: () => _sortDjFlow(context, controller),
-                    icon: const Icon(Icons.auto_graph, size: 18),
-                    child: const Text('DJ Flow'),
+                    onPressed: _sortingDj ? null : () => _sortDjFlow(context, controller),
+                    icon: _sortingDj ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.auto_graph, size: 18),
+                    child: _sortingDj ? const Text('Анализ...') : Text(_djStatus ?? 'DJ Flow'),
                   ),
                 ),
               ],
@@ -264,7 +274,7 @@ class PlayerQueueSheet extends ConsumerWidget {
         );
         return;
       }
-      if (context.mounted && !embedded) Navigator.of(context).maybePop();
+      if (context.mounted && !widget.embedded) Navigator.of(context).maybePop();
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -283,7 +293,11 @@ class PlayerQueueSheet extends ConsumerWidget {
     BuildContext context,
     MusicPlayerController controller,
   ) async {
-    final count = await controller.sortQueueByDjFlow();
+    if (_sortingDj) return;
+    setState(() { _sortingDj = true; _djStatus = null; });
+    var count = 0;
+    try {
+      count = await controller.sortQueueByDjFlow();
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -294,5 +308,11 @@ class PlayerQueueSheet extends ConsumerWidget {
         ),
       ),
     );
+    } finally {
+     if (mounted) {
+        setState(() { _sortingDj = false; _djStatus = count > 0 ? 'Готово ($count)' : 'Нет BPM'; });
+        Future<void>.delayed(const Duration(seconds: 3), () { if (mounted) setState(() => _djStatus = null); });
+     }
+    }
   }
 }
