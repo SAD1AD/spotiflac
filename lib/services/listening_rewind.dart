@@ -1,4 +1,5 @@
 import 'package:spotiflac/services/listening_statistics.dart';
+import 'package:spotiflac/utils/artist_utils.dart';
 import 'package:spotiflac/utils/string_utils.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -324,21 +325,54 @@ Future<ListeningYearDetails> readListeningYearDetails(
     FROM listening WHERE day >= ? AND day < ?
     GROUP BY month, artist
   ''', window);
-  final monthly = <int, (String, int)>{};
+  final monthlyTotals = <int, Map<String, int>>{};
   for (final row in monthRows) {
     final month = int.parse(row['month'] as String);
     final time = row['milliseconds'] as int;
     if (time <= 0) continue;
-    final best = monthly[month];
-    if (best == null || time > best.$2) {
-      monthly[month] = (row['artist'] as String, time);
+    final artists = monthlyTotals.putIfAbsent(month, () => <String, int>{});
+    for (final name in splitArtistTagValues(row['artist'] as String)) {
+      artists[name] = (artists[name] ?? 0) + time;
     }
   }
-  final loyal = await db.rawQuery('''
-    SELECT artist, COUNT(DISTINCT day) AS days
+  final monthly = <int, (String, int)>{};
+  for (final entry in monthlyTotals.entries) {
+    for (final artistEntry in entry.value.entries) {
+      final best = monthly[entry.key];
+      if (best == null || artistEntry.value > best.$2) {
+        monthly[entry.key] = (artistEntry.key, artistEntry.value);
+      }
+    }
+  }
+  final loyalRows = await db.rawQuery('''
+    SELECT day, artist, SUM(milliseconds) AS milliseconds
     FROM listening WHERE day >= ? AND day < ? AND milliseconds > 0
-    GROUP BY artist ORDER BY days DESC, SUM(milliseconds) DESC LIMIT 1
+    GROUP BY day, artist
   ''', window);
+  final loyalDays = <String, Set<String>>{};
+  final loyalTime = <String, int>{};
+  for (final row in loyalRows) {
+    final day = row['day'] as String;
+    final time = row['milliseconds'] as int;
+    for (final name in splitArtistTagValues(row['artist'] as String)) {
+      loyalDays.putIfAbsent(name, () => <String>{}).add(day);
+      loyalTime[name] = (loyalTime[name] ?? 0) + time;
+    }
+  }
+  String? loyalArtist;
+  var loyalArtistDays = 0;
+  var loyalArtistTime = 0;
+  for (final entry in loyalDays.entries) {
+    final days = entry.value.length;
+    final time = loyalTime[entry.key] ?? 0;
+    if (loyalArtist == null ||
+        days > loyalArtistDays ||
+        (days == loyalArtistDays && time > loyalArtistTime)) {
+      loyalArtist = entry.key;
+      loyalArtistDays = days;
+      loyalArtistTime = time;
+    }
+  }
   final first = await db.rawQuery('''
     SELECT day, track_key, title, artist, album, artwork
     FROM listening
@@ -353,8 +387,8 @@ Future<ListeningYearDetails> readListeningYearDetails(
     monthlyTopArtists: {
       for (final entry in monthly.entries) entry.key: entry.value.$1,
     },
-    loyalArtist: loyal.firstOrNull?['artist'] as String?,
-    loyalArtistDays: loyal.firstOrNull?['days'] as int? ?? 0,
+    loyalArtist: loyalArtist,
+    loyalArtistDays: loyalArtistDays,
     firstPlay: firstRow == null
         ? null
         : ListeningFirstPlay(
@@ -392,15 +426,30 @@ Future<ListeningRewind> readListeningRewind(
     [start],
   );
   final hasHistory = (earlier.first['count'] as int? ?? 0) > 0;
-  final newArtists = hasHistory
+  final artistFirstDays = hasHistory
       ? await db.rawQuery(
-          '''
-          SELECT artist FROM listening GROUP BY artist
-          HAVING MIN(day) >= ? AND MIN(day) < ?
-        ''',
-          [start, end],
+          'SELECT artist, MIN(day) AS first_day FROM listening GROUP BY artist',
         )
       : null;
+  Set<String>? newArtistNames;
+  if (artistFirstDays != null) {
+    final firstDays = <String, String>{};
+    for (final row in artistFirstDays) {
+      final firstDay = row['first_day'] as String;
+      for (final name in splitArtistTagValues(row['artist'] as String)) {
+        final existing = firstDays[name];
+        if (existing == null || firstDay.compareTo(existing) < 0) {
+          firstDays[name] = firstDay;
+        }
+      }
+    }
+    newArtistNames = {
+      for (final entry in firstDays.entries)
+        if (entry.value.compareTo(start) >= 0 &&
+            entry.value.compareTo(end) < 0)
+          entry.key,
+    };
+  }
   final replays = await db.rawQuery(
     '''
     SELECT day, track_key, title, artist, album, artwork, plays
@@ -416,9 +465,7 @@ Future<ListeningRewind> readListeningRewind(
     range: range,
     summary: summary,
     previousMilliseconds: previous.first['milliseconds'] as int? ?? 0,
-    newArtistNames: newArtists == null
-        ? null
-        : {for (final row in newArtists) row['artist'] as String},
+    newArtistNames: newArtistNames,
     replay: replay == null
         ? null
         : ListeningReplay(
