@@ -5,6 +5,7 @@ import 'package:spotiflac/services/library_schema.dart';
 import 'package:spotiflac/services/library_file_sizes.dart';
 import 'package:spotiflac/services/sqlite_helpers.dart' as sqlite;
 import 'package:spotiflac/utils/library_format_filters.dart';
+import 'package:spotiflac/utils/artist_utils.dart';
 
 String confirmedMissingLyricsSqlPredicate({
   required String hasLyricsExpr,
@@ -268,25 +269,67 @@ class LibraryQueueStore {
         ''',
     ];
     final search = sqlite.normalizeLookupText(request.searchQuery);
-    return _db.rawQuery(
-      '''
-      SELECT artist_key, MIN(artist_name) AS artist_name,
-        MAX(NULLIF(cover_url, '')) AS cover_url,
-        MAX(NULLIF(cover_path, '')) AS cover_path,
-        MAX(sample_file_path) AS sample_file_path,
-        COUNT(*) AS track_count
-      FROM (${parts.join(' UNION ALL ')})
-      WHERE artist_key != '' ${search.isEmpty ? '' : "AND artist_key LIKE ? ESCAPE '\\'"}
-      GROUP BY artist_key
-      ORDER BY artist_key
-      LIMIT ? OFFSET ?
-    ''',
-      [
-        if (search.isNotEmpty) '%${_escapeLikePattern(search)}%',
-        request.limit,
-        request.offset,
-      ],
-    );
+   final rows = await _db.rawQuery('''
+   SELECT artist_key, MIN(artist_name) AS artist_name,
+MAX(NULLIF(cover_url, '')) AS cover_url,
+MAX(NULLIF(cover_path, '')) AS cover_path,
+MAX(sample_file_path) AS sample_file_path,
+COUNT(*) AS track_count
+FROM (${parts.join(' UNION ALL ')})
+WHERE artist_key != ''
+GROUP BY artist_key
+''');
+    final grouped = <String, Map<String, dynamic>>{};
+for (final row in rows) {
+final rawArtistName = (row['artist_name'] ?? row['artist_key'] ?? '').toString();
+final splitNames = splitArtistTagValues(rawArtistName);
+final names = splitNames.isEmpty ? <String>[rawArtistName] : splitNames;
+final rowTrackCount = (row['track_count'] as num?)?.toInt() ?? 0;
+final coverUrl = (row['cover_url'] as String?)?.trim() ?? '';
+final coverPath = (row['cover_path'] as String?)?.trim() ?? '';
+final sampleFilePath = (row['sample_file_path'] as String?)?.trim() ?? '';
+for (final rawName in names) {
+final name = rawName.trim();
+final key = name.toLowerCase();
+if (key.isEmpty) continue;
+final existing = grouped[key];
+if (existing == null) {
+grouped[key] = <String, dynamic>{
+'artist_key': key,
+'artist_name': name,
+'cover_url': coverUrl.isNotEmpty ? coverUrl : null,
+'cover_path': coverPath.isNotEmpty ? coverPath : null,
+'sample_file_path': sampleFilePath.isNotEmpty ? sampleFilePath : null,
+'track_count': rowTrackCount,
+};
+} else {
+existing['track_count'] = (existing['track_count'] as int) + rowTrackCount;
+if ((existing['artist_name'] as String? ?? '').isEmpty && name.isNotEmpty) {
+existing['artist_name'] = name;
+}
+if (existing['cover_url'] == null && coverUrl.isNotEmpty) {
+existing['cover_url'] = coverUrl;
+}
+if (existing['cover_path'] == null && coverPath.isNotEmpty) {
+existing['cover_path'] = coverPath;
+}
+if (existing['sample_file_path'] == null && sampleFilePath.isNotEmpty) {
+existing['sample_file_path'] = sampleFilePath;
+}
+}
+}
+}
+final entries = grouped.values.where((entry) {
+if (search.isEmpty) return true;
+return (entry['artist_key'] as String).contains(search);
+}).toList(growable: false)
+..sort((a, b) => (a['artist_key'] as String).compareTo(b['artist_key'] as String));
+final start = request.offset < 0 ? 0 : request.offset;
+if (start >= entries.length || request.limit <= 0) {
+return const <Map<String, dynamic>>[];
+}
+final end = start + request.limit;
+return entries.sublist(start, end > entries.length ? entries.length : end);
   }
 
   String _escapeLikePattern(String value) {
@@ -712,7 +755,7 @@ class LibraryQueueStore {
       hasJoin: hasCompletenessJoin,
     );
     if (request.albumArtist != null) {
-      where.add('h.sort_album_artist = ?');
+      where.add("INSTR(',' || REPLACE(h.sort_album_artist, ', ', ',') || ',', ',' || ? || ',') > 0");
       args.add(sqlite.normalizeLookupText(request.albumArtist));
     }
     final query = sqlite.normalizeLookupText(request.searchQuery);
@@ -768,7 +811,7 @@ class LibraryQueueStore {
       hasJoin: hasCompletenessJoin,
     );
     if (request.albumArtist != null) {
-      where.add('l.album_artist_norm = ?');
+      where.add("INSTR(',' || REPLACE(l.album_artist_norm, ', ', ',') || ',', ',' || ? || ',') > 0");
       args.add(sqlite.normalizeLookupText(request.albumArtist));
     }
     final query = sqlite.normalizeLookupText(request.searchQuery);
