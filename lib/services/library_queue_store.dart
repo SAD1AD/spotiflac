@@ -238,11 +238,13 @@ class LibraryQueueStore {
       [...args, request.limit, if (!usesCursor) request.offset],
     );
     return QueueLibraryDbPage(
-      rows: rows.toList(growable: false),
+      rows: _dedupeAlbumRows(rows),
       nextCursor: _queueCursorFromRow(rows.lastOrNull, orderTerms),
     );
   }
 
+  List<Map<String, Object?>> _dedupeAlbumRows(List<Map<String, Object?>> rows) { final grouped = <String, Map<String, Object?>>{}; for (var i = 0; i < rows.length; i++) { final row = rows[i]; final key = (row['album_name'] ?? '').toString().trim().toLowerCase(); final groupKey = key.isEmpty ? '__empty_$i' : key; final existing = grouped[groupKey]; if (existing == null) { grouped[groupKey] = Map<String, Object?>.from(row); } else { if (existing.containsKey('track_count') || row.containsKey('track_count')) { existing['track_count'] = ((existing['track_count'] as num?)?.toInt() ?? 0) + ((row['track_count'] as num?)?.toInt() ?? 0); } final ea = (existing['artist_name'] ?? '').toString().trim(); final na = (row['artist_name'] ?? '').toString().trim(); if (na.isNotEmpty && (ea.isEmpty || na.length < ea.length)) { existing['artist_name'] = row['artist_name']; } for (final f in const ['cover_url', 'cover_path', 'sample_file_path']) { if ((existing[f] ?? '').toString().trim().isEmpty && (row[f] ?? '').toString().trim().isNotEmpty) { existing[f] = row[f]; } } } } return grouped.values.toList(growable: false); }
+  
   /// Album artists across downloaded and scanned music, without loading tracks
   /// into Dart. Scanned paths already represented by downloads are excluded.
   Future<List<Map<String, dynamic>>> artistPage(
@@ -281,7 +283,7 @@ GROUP BY artist_key
 ''');
     final grouped = <String, Map<String, dynamic>>{};
 for (final row in rows) {
-final rawArtistName = (row['artist_name'] ?? row['artist_key'] ?? '').toString();
+final rawArtistName = (row['artist_name'] ?? '').toString().trim().isNotEmpty ? row['artist_name'].toString() : (row['artist_key'] ?? '').toString();
 final splitNames = splitArtistTagValues(rawArtistName);
 final names = splitNames.isEmpty ? <String>[rawArtistName] : splitNames;
 final rowTrackCount = (row['track_count'] as num?)?.toInt() ?? 0;
@@ -755,7 +757,7 @@ return entries.sublist(start, end > entries.length ? entries.length : end);
       hasJoin: hasCompletenessJoin,
     );
     if (request.albumArtist != null) {
-      where.add("INSTR(',' || REPLACE(h.sort_album_artist, ', ', ',') || ',', ',' || ? || ',') > 0");
+      where.add("INSTR(',' || REPLACE(h.sort_album_artist, ', ', ',') || ',', ',' || REPLACE(?, ', ', ',') || ',') > 0");
       args.add(sqlite.normalizeLookupText(request.albumArtist));
     }
     final query = sqlite.normalizeLookupText(request.searchQuery);
@@ -811,7 +813,7 @@ return entries.sublist(start, end > entries.length ? entries.length : end);
       hasJoin: hasCompletenessJoin,
     );
     if (request.albumArtist != null) {
-      where.add("INSTR(',' || REPLACE(l.album_artist_norm, ', ', ',') || ',', ',' || ? || ',') > 0");
+      where.add("INSTR(',' || REPLACE(l.album_artist_norm, ', ', ',') || ',', ',' || REPLACE(?, ', ', ',') || ',') > 0");
       args.add(sqlite.normalizeLookupText(request.albumArtist));
     }
     final query = sqlite.normalizeLookupText(request.searchQuery);
